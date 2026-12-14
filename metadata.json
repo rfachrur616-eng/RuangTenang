@@ -1,0 +1,8 @@
+{
+  "name": "RuangTenang",
+  "description": "Aplikasi konsultasi psikologi dan kesehatan mental dengan alur pemesanan, ruang chat, sesi video, dan pengelolaan profil dalam tampilan Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,235 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Validation Blueprint: UserProfile
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'fullName', 'nickname', 'email', 'emailVerified',
+          'topics', 'language', 'sessionReminder', 'notificationsEnabled',
+          'favorites', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'fullName', 'nickname', 'email', 'emailVerified',
+          'topics', 'language', 'sessionReminder', 'notificationsEnabled',
+          'favorites', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 60
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.emailVerified is bool
+        && data.topics is list && data.topics.size() <= 10
+        && (data.topics.size() == 0 || (data.topics[0] is string && data.topics[0].size() <= 60))
+        && data.language is string && data.language.size() >= 2 && data.language.size() <= 60
+        && data.sessionReminder is bool
+        && data.notificationsEnabled is bool
+        && data.favorites is list && data.favorites.size() <= 20
+        && (data.favorites.size() == 0 || (data.favorites[0] is string && data.favorites[0].size() <= 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: AgreedNotes Map
+    function isValidAgreedNotes(notes) {
+      return notes is map
+        && notes.keys().hasAll(['summary', 'bullets'])
+        && notes.keys().hasOnly(['summary', 'bullets'])
+        && notes.summary is string && notes.summary.size() <= 1000
+        && notes.bullets is list && notes.bullets.size() <= 10
+        && (notes.bullets.size() == 0 || (notes.bullets[0] is string && notes.bullets[0].size() <= 300));
+    }
+
+    // Validation Blueprint: ConsultationSession
+    function isValidSession(data, pathUserId, pathSessionId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'bookingCode', 'psychologistId', 'psychologistName',
+          'psychologistRole', 'avatarId', 'format', 'dateLabel', 'shortDateLabel',
+          'timeLabel', 'durationMinutes', 'price', 'serviceFee', 'totalPaid',
+          'paymentMethod', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'bookingCode', 'psychologistId', 'psychologistName',
+          'psychologistRole', 'avatarId', 'format', 'dateLabel', 'shortDateLabel',
+          'timeLabel', 'durationMinutes', 'price', 'serviceFee', 'totalPaid',
+          'paymentMethod', 'status', 'agreedNotes', 'ratingGiven', 'feedbackText',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == pathSessionId
+        && isValidId(data.userId)
+        && data.userId == pathUserId
+        && data.userId == request.auth.uid
+        && data.bookingCode is string && data.bookingCode.size() >= 5 && data.bookingCode.size() <= 32
+        && data.bookingCode.matches('^RT-[0-9]{6}-[0-9]{3}$')
+        && data.psychologistId is string && data.psychologistId.size() >= 1 && data.psychologistId.size() <= 64
+        && data.psychologistName is string && data.psychologistName.size() >= 1 && data.psychologistName.size() <= 120
+        && data.psychologistRole is string && data.psychologistRole.size() >= 1 && data.psychologistRole.size() <= 120
+        && data.avatarId in ['aulia', 'bima', 'clarissa']
+        && data.format in ['Chat', 'Audio', 'Video']
+        && data.dateLabel is string && data.dateLabel.size() >= 3 && data.dateLabel.size() <= 80
+        && data.shortDateLabel is string && data.shortDateLabel.size() >= 2 && data.shortDateLabel.size() <= 40
+        && data.timeLabel is string && data.timeLabel.size() >= 3 && data.timeLabel.size() <= 40
+        && data.durationMinutes is number && data.durationMinutes >= 15 && data.durationMinutes <= 180
+        && data.price is number && data.price >= 0 && data.price <= 5000000
+        && data.serviceFee is number && data.serviceFee >= 0 && data.serviceFee <= 500000
+        && data.totalPaid is number && data.totalPaid >= 0 && data.totalPaid <= 5500000
+        && data.paymentMethod in ['transfer', 'ewallet']
+        && data.status in ['upcoming', 'completed', 'cancelled']
+        && (!('agreedNotes' in data) || isValidAgreedNotes(data.agreedNotes))
+        && (!('ratingGiven' in data) || (data.ratingGiven is number && data.ratingGiven >= 1 && data.ratingGiven <= 5))
+        && (!('feedbackText' in data) || (data.feedbackText is string && data.feedbackText.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: Attachment Map
+    function isValidAttachment(att) {
+      return att is map
+        && att.keys().hasAll(['name', 'size', 'content'])
+        && att.keys().hasOnly(['name', 'size', 'content'])
+        && att.name is string && att.name.size() >= 1 && att.name.size() <= 120
+        && att.size is string && att.size.size() >= 1 && att.size.size() <= 32
+        && att.content is string && att.content.size() >= 1 && att.content.size() <= 4000;
+    }
+
+    // Validation Blueprint: ChatMessage
+    function isValidChatMessage(data, pathUserId, pathSessionId, pathMessageId) {
+      return data.keys().hasAll(['id', 'userId', 'sessionId', 'sender', 'time', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'sessionId', 'sender', 'text', 'attachment', 'time', 'status', 'createdAt'])
+        && isValidId(data.id)
+        && data.id == pathMessageId
+        && isValidId(data.userId)
+        && data.userId == pathUserId
+        && data.userId == request.auth.uid
+        && isValidId(data.sessionId)
+        && data.sessionId == pathSessionId
+        && data.sender in ['psychologist', 'user']
+        && (!('text' in data) || (data.text is string && data.text.size() <= 2000))
+        && (!('attachment' in data) || isValidAttachment(data.attachment))
+        && data.time is string && data.time.size() >= 3 && data.time.size() <= 16
+        && (!('status' in data) || data.status in ['Terkirim', 'Dibaca'])
+        && data.createdAt is timestamp;
+    }
+
+    // Collection: /users/{userId}
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'nickname', 'topics', 'language',
+          'sessionReminder', 'notificationsEnabled', 'favorites', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      // Subcollection: /users/{userId}/sessions/{sessionId}
+      match /sessions/{sessionId} {
+        allow get: if isValidId(userId) && isValidId(sessionId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(sessionId)
+          && isOwner(userId)
+          && isValidSession(incoming(), userId, sessionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(sessionId)
+          && isOwner(userId)
+          && isValidSession(incoming(), userId, sessionId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && existing().status != 'cancelled'
+          && (
+            // Action 1: Reschedule upcoming session
+            (existing().status == 'upcoming'
+              && incoming().status == 'upcoming'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['dateLabel', 'shortDateLabel', 'timeLabel', 'updatedAt']))
+            ||
+            // Action 2: Complete upcoming session
+            (existing().status == 'upcoming'
+              && incoming().status == 'completed'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'agreedNotes', 'updatedAt']))
+            ||
+            // Action 3: Cancel upcoming session
+            (existing().status == 'upcoming'
+              && incoming().status == 'cancelled'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+            ||
+            // Action 4: Submit or update rating & feedback on completed session
+            (existing().status == 'completed'
+              && incoming().status == 'completed'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['ratingGiven', 'feedbackText', 'updatedAt']))
+          );
+
+        allow delete: if false;
+
+        // Subcollection: /users/{userId}/sessions/{sessionId}/messages/{messageId}
+        match /messages/{messageId} {
+          allow get: if isValidId(userId) && isValidId(sessionId) && isValidId(messageId) && isOwner(userId);
+          allow list: if isValidId(userId) && isValidId(sessionId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+
+          allow create: if isValidId(userId)
+            && isValidId(sessionId)
+            && isValidId(messageId)
+            && isOwner(userId)
+            && isValidChatMessage(incoming(), userId, sessionId, messageId)
+            && incoming().createdAt == request.time
+            && exists(/databases/$(database)/documents/users/$(userId)/sessions/$(sessionId));
+
+          allow update: if false;
+          allow delete: if false;
+        }
+      }
+    }
+  }
+}
